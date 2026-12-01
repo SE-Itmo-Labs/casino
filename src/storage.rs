@@ -13,11 +13,15 @@ pub fn load() -> Session {
         .unwrap_or_default();
     session.settings.normalize();
 
+    session.roulette.result = session.roulette.result.filter(|number| *number <= 36);
+    if !session.roulette.bet.valid() {
+        session.roulette.bet = Default::default();
+    }
     let sectors = session.settings.wheel().len();
     session.wheel_sector = session.wheel_sector.filter(|index| *index < sectors);
     if matches!(
         session.pending,
-        Some(Pending::Slots { .. } | Pending::Wheel { .. })
+        Some(Pending::Slots { .. } | Pending::Wheel { .. } | Pending::Roulette { .. })
     ) {
         session.finish();
         save(&session);

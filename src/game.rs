@@ -1,4 +1,8 @@
+pub mod roulette;
+
 use serde::{Deserialize, Serialize};
+
+use self::roulette::{Bet, Roulette, result_label};
 
 pub const SERIES_ROUNDS: usize = 3;
 pub const WHEEL_MIN_SECTORS: usize = 2;
@@ -12,16 +16,18 @@ pub enum Game {
     Slots,
     Wheel,
     Blackjack,
+    Roulette,
 }
 
 impl Game {
-    pub const ALL: [Self; 3] = [Self::Slots, Self::Wheel, Self::Blackjack];
+    pub const ALL: [Self; 4] = [Self::Slots, Self::Wheel, Self::Blackjack, Self::Roulette];
 
     pub fn name(self) -> &'static str {
         match self {
             Self::Slots => "Слот-машина",
             Self::Wheel => "Колесо фортуны",
             Self::Blackjack => "21 очко",
+            Self::Roulette => "3D-рулетка",
         }
     }
 
@@ -30,6 +36,7 @@ impl Game {
             Self::Slots => "7",
             Self::Wheel => "✺",
             Self::Blackjack => "♠",
+            Self::Roulette => "◉",
         }
     }
 
@@ -38,6 +45,7 @@ impl Game {
             Self::Slots => "Крутите барабаны и складывайте очки символов.",
             Self::Wheel => "Приз определяет сектор под указателем.",
             Self::Blackjack => "Три раздачи с дилером. Итог матча определит сложность вопроса.",
+            Self::Roulette => "Европейский стол с одним зеро.",
         }
     }
 }
@@ -466,6 +474,11 @@ pub enum Pending {
         stake: u64,
         hand: Hand,
     },
+    Roulette {
+        stake: u64,
+        bet: Bet,
+        number: u8,
+    },
 }
 
 impl Pending {
@@ -474,6 +487,7 @@ impl Pending {
             Self::Slots { .. } => Game::Slots,
             Self::Wheel { .. } => Game::Wheel,
             Self::Blackjack { .. } => Game::Blackjack,
+            Self::Roulette { .. } => Game::Roulette,
         }
     }
 
@@ -481,7 +495,8 @@ impl Pending {
         match self {
             Self::Slots { stake, .. }
             | Self::Wheel { stake, .. }
-            | Self::Blackjack { stake, .. } => *stake,
+            | Self::Blackjack { stake, .. }
+            | Self::Roulette { stake, .. } => *stake,
         }
     }
 }
@@ -504,6 +519,7 @@ pub struct Session {
     pub slots: SlotSeries,
     pub blackjack: BlackjackSeries,
     pub wheel_sector: Option<usize>,
+    pub roulette: Roulette,
 }
 
 impl Session {
@@ -511,7 +527,7 @@ impl Session {
         match game {
             Game::Slots => self.slots.complete(),
             Game::Blackjack => self.blackjack.result().is_some(),
-            Game::Wheel => false,
+            Game::Wheel | Game::Roulette => false,
         }
     }
 
@@ -520,6 +536,7 @@ impl Session {
         if self.pending.is_some()
             || self.series_complete(round.game())
             || !self.settings.stakes.iter().any(|bet| *bet * 2 == stake)
+            || matches!(round, Pending::Roulette { bet, number, .. } if !bet.valid() || number > 36)
         {
             return false;
         }
@@ -573,6 +590,21 @@ impl Session {
                 (
                     stake * selected.multiplier.unwrap_or(0),
                     selected.label.clone(),
+                )
+            }
+            Pending::Roulette { bet, number, .. } => {
+                if number > 36 || !bet.valid() {
+                    return;
+                }
+                self.roulette.result = Some(number);
+                let multiplier = bet.multiplier(number);
+                (
+                    stake * multiplier,
+                    format!(
+                        "{} · ставка на {}",
+                        result_label(number),
+                        bet.label().to_lowercase()
+                    ),
                 )
             }
             Pending::Blackjack { mut hand, .. } => {

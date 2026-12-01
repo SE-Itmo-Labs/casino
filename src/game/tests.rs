@@ -97,3 +97,52 @@ fn previous_saved_session_keeps_history_and_can_settle_pending_round() {
         hand: Hand::deal(|size| size - 1)
     }));
 }
+
+#[test]
+fn european_roulette_has_one_zero_and_pays_declared_multipliers() {
+    use roulette::{Bet, ORDER, RED};
+
+    let mut pockets = ORDER;
+    pockets.sort_unstable();
+    assert_eq!(pockets, std::array::from_fn(|index| index as u8));
+    assert_eq!(RED.len(), 18);
+
+    for bet in [Bet::Red, Bet::Black, Bet::Even, Bet::Odd] {
+        assert_eq!(bet.multiplier(0), 0);
+        assert_eq!(
+            ORDER
+                .into_iter()
+                .filter(|number| bet.multiplier(*number) == 2)
+                .count(),
+            18
+        );
+    }
+    assert_eq!(Bet::Number(0).multiplier(0), 36);
+    assert_eq!(Bet::Number(32).multiplier(32), 36);
+    assert_eq!(Bet::Number(32).multiplier(31), 0);
+}
+
+#[test]
+fn roulette_settles_the_submitted_bet_exactly_once() {
+    use roulette::Bet;
+
+    let mut session = Session::default();
+    let round = Pending::Roulette {
+        stake: 50,
+        bet: Bet::Number(17),
+        number: 17,
+    };
+    assert!(session.begin(round.clone()));
+    assert!(!session.begin(round));
+    let persisted = serde_json::to_string(&session).unwrap();
+    let mut recovered: Session = serde_json::from_str(&persisted).unwrap();
+    recovered.roulette.bet = Bet::Red;
+
+    recovered.finish();
+    recovered.finish();
+
+    assert_eq!(recovered.roulette.result, Some(17));
+    assert_eq!(recovered.history.len(), 1);
+    assert_eq!(recovered.history[0].game, Game::Roulette);
+    assert_eq!(recovered.history[0].payout, 1800);
+}

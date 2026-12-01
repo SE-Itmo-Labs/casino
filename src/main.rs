@@ -5,9 +5,18 @@ mod ui;
 use std::time::Duration;
 
 use game::{
-    Game, Hand, Pending, Sector, Session, SlotRound, Symbol, parse_wheel, score, spin_slots,
+    Game, Hand, Pending, Sector, Session, SlotRound, Symbol, parse_wheel,
+    roulette::{self, Bet},
+    score, spin_slots,
 };
 use leptos::{leptos_dom::helpers::set_timeout_with_handle, prelude::*};
+use serde::Serialize;
+
+#[derive(Clone, Copy, Serialize)]
+struct SceneSpin {
+    started: f64,
+    duration: u32,
+}
 
 #[derive(Clone, Copy)]
 struct Club {
@@ -16,6 +25,7 @@ struct Club {
     stake_index: RwSignal<usize>,
     wheel: Memo<Vec<Sector>>,
     wheel_turn: RwSignal<f64>,
+    scene_spin: RwSignal<Option<SceneSpin>>,
     settings_open: RwSignal<bool>,
 }
 
@@ -39,6 +49,7 @@ impl Club {
             stake_index: RwSignal::new(0),
             wheel: Memo::new(move |_| session.with(|session| session.settings.wheel())),
             wheel_turn: RwSignal::new(wheel_turn),
+            scene_spin: RwSignal::new(None),
             settings_open: RwSignal::new(false),
         }
     }
@@ -73,6 +84,14 @@ impl Club {
                 .is_some_and(|query| query.matches())
     }
 
+    fn select_bet(self, bet: Bet) {
+        let mut session = self.session.get_untracked();
+        if session.pending.is_none() && bet.valid() {
+            session.roulette.bet = bet;
+            self.store(session);
+        }
+    }
+
     fn start(self, game: Game) {
         let mut session = self.session.get_untracked();
         let stake = session.settings.stakes[self.stake_index.get_untracked()] * 2;
@@ -100,6 +119,11 @@ impl Club {
                 stake,
                 hand: Hand::deal(random_index),
             },
+            Game::Roulette => Pending::Roulette {
+                stake,
+                bet: session.roulette.bet,
+                number: roulette::ORDER[random_index(roulette::ORDER.len())],
+            },
         };
         if !session.begin(round) {
             return;
@@ -113,7 +137,8 @@ impl Club {
                     .set(current + 1440.0 + (target - current).rem_euclid(360.0));
                 2200
             }
-            Some(Pending::Slots { .. }) => 900,
+            Some(Pending::Slots { .. }) => 3200,
+            Some(Pending::Roulette { .. }) => 5800,
             Some(Pending::Blackjack { hand, .. }) if hand.has_natural() => {
                 session.finish();
                 session.blackjack.assign_question(random_index);
@@ -121,13 +146,22 @@ impl Club {
             }
             _ => 0,
         };
+        let motion = self.motion();
+        self.scene_spin.set(
+            (motion && matches!(game, Game::Slots | Game::Roulette)).then(|| SceneSpin {
+                started: web_sys::window()
+                    .and_then(|window| window.performance())
+                    .map_or_else(js_sys::Date::now, |clock| clock.now()),
+                duration: delay,
+            }),
+        );
         self.store(session);
 
         if delay != 0
-            && (!self.motion()
+            && (!motion
                 || set_timeout_with_handle(
                     move || self.finish_spin(),
-                    Duration::from_millis(delay),
+                    Duration::from_millis(u64::from(delay)),
                 )
                 .is_err())
         {
@@ -139,7 +173,7 @@ impl Club {
         let mut session = self.session.get_untracked();
         if matches!(
             session.pending,
-            Some(Pending::Slots { .. } | Pending::Wheel { .. })
+            Some(Pending::Slots { .. } | Pending::Wheel { .. } | Pending::Roulette { .. })
         ) {
             session.finish();
             self.store(session);
@@ -206,7 +240,7 @@ impl Club {
         match game {
             Game::Slots => session.slots = Default::default(),
             Game::Blackjack => session.blackjack = Default::default(),
-            Game::Wheel => return,
+            Game::Wheel | Game::Roulette => return,
         }
         self.store(session);
     }
@@ -215,7 +249,7 @@ impl Club {
         let session = self.session.get_untracked();
         if matches!(
             session.pending,
-            Some(Pending::Slots { .. } | Pending::Wheel { .. })
+            Some(Pending::Slots { .. } | Pending::Wheel { .. } | Pending::Roulette { .. })
         ) {
             return;
         }
@@ -226,6 +260,7 @@ impl Club {
         });
         self.stake_index.set(0);
         self.wheel_turn.set(0.0);
+        self.scene_spin.set(None);
     }
 }
 

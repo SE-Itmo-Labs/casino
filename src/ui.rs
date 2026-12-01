@@ -1,4 +1,7 @@
+mod scenes;
+
 use leptos::{html, prelude::*};
+use scenes::{RouletteBets, RouletteStage, SlotsScene};
 
 use crate::{
     Club,
@@ -57,11 +60,15 @@ pub fn App() -> impl IntoView {
                     </div>
                 </div>
                 <section class="game-panel" aria-label=move || club.game.get().name()>
-                    <div class="stage">
+                    <div class="stage"
+                        class:slots-stage=move || club.game.get() == Game::Slots
+                        class:roulette-stage=move || club.game.get() == Game::Roulette
+                    >
                         {move || match club.game.get() {
-                            Game::Slots => view! { <SlotsBoard club /> }.into_any(),
+                            Game::Slots => view! { <SlotsScene club /><SlotsBoard club /> }.into_any(),
                             Game::Wheel => view! { <WheelBoard club /> }.into_any(),
                             Game::Blackjack => view! { <BlackjackBoard club /> }.into_any(),
+                            Game::Roulette => view! { <RouletteStage club /> }.into_any(),
                         }}
                     </div>
                     <PlayControls club />
@@ -265,6 +272,7 @@ fn PlayControls(club: Club) -> impl IntoView {
             return match game {
                 Game::Slots => "Барабаны вращаются…",
                 Game::Wheel => "Колесо вращается…",
+                Game::Roulette => "Шарик в движении…",
                 Game::Blackjack => "Ваш ход. Возьмите карту или остановитесь.",
             }
             .into();
@@ -273,6 +281,7 @@ fn PlayControls(club: Club) -> impl IntoView {
             let played = match game {
                 Game::Slots => !session.slots.rounds.is_empty(),
                 Game::Wheel => session.wheel_sector.is_some(),
+                Game::Roulette => session.roulette.result.is_some(),
                 Game::Blackjack => !session.blackjack.rounds.is_empty(),
             };
             let last_play = session
@@ -295,7 +304,7 @@ fn PlayControls(club: Club) -> impl IntoView {
                 <h2>{move || club.game.get().name()}</h2>
                 <p>{move || club.game.get().description()}</p>
             </div>
-            <Show when=move || club.game.get() != Game::Wheel>
+            <Show when=move || matches!(club.game.get(), Game::Slots | Game::Blackjack)>
                 <SeriesTracker club />
             </Show>
             <Show when=move || !complete()>
@@ -319,6 +328,9 @@ fn PlayControls(club: Club) -> impl IntoView {
             <Show when=move || club.game.get() == Game::Blackjack && complete()>
                 <QuestionCard club />
             </Show>
+            <Show when=move || club.game.get() == Game::Roulette>
+                <RouletteBets club />
+            </Show>
             <div class="play-actions">
                 <Show when=active_hand fallback=move || view! {
                     <button type="button" class="primary"
@@ -339,6 +351,7 @@ fn PlayControls(club: Club) -> impl IntoView {
                             (Game::Slots, false) => "Крутить барабаны",
                             (Game::Blackjack, false) => "Раздать карты",
                             (Game::Wheel, _) => "Крутить колесо",
+                            (Game::Roulette, _) => "Запустить рулетку",
                         }}
                     </button>
                 }>
@@ -395,7 +408,7 @@ fn SeriesTracker(club: Club) -> impl IntoView {
                     format!("Побед: {wins} · Ничьих: {draws} · Поражений: {losses}"),
                 )
             }
-            Game::Wheel => (0, false, String::new()),
+            Game::Wheel | Game::Roulette => (0, false, String::new()),
         })
     };
     view! {
@@ -532,7 +545,7 @@ fn Rules(club: Club) -> impl IntoView {
             <h2>{move || match club.game.get() {
                 Game::Slots => "Значения символов",
                 Game::Wheel => "Список секторов",
-                Game::Blackjack => "Таблица выплат",
+                Game::Blackjack | Game::Roulette => "Таблица выплат",
             }}</h2>
             {move || match club.game.get() {
                 Game::Slots => view! {
@@ -555,6 +568,14 @@ fn Rules(club: Club) -> impl IntoView {
                             </div>
                         }).collect_view()}
                     </dl>
+                }.into_any(),
+                Game::Roulette => view! {
+                    <dl class="payouts">
+                        <div><dt>"Угаданное число, включая 0"</dt><dd>"×36"</dd></div>
+                        <div><dt>"Красное или чёрное"</dt><dd>"×2"</dd></div>
+                        <div><dt>"Чётное или нечётное"</dt><dd>"×2"</dd></div>
+                    </dl>
+                    <p class="rules-note">"Если выпадает 0, выигрывает только ставка на зеро."</p>
                 }.into_any(),
                 Game::Blackjack => view! {
                     <dl class="payouts">
@@ -654,7 +675,7 @@ fn SettingsDialog(club: Club) -> impl IntoView {
                 {move || error.get().map(|text| view! { <p class="form-error" role="alert">{text}</p> })}
                 <button class="primary" type="submit">"Сохранить настройки"</button>
                 <Show when=move || confirm_reset.get() fallback=move || view! {
-                    <button class="reset-button" type="button" disabled=move || matches!(club.pending_game(), Some(Game::Slots | Game::Wheel))
+                    <button class="reset-button" type="button" disabled=move || matches!(club.pending_game(), Some(Game::Slots | Game::Wheel | Game::Roulette))
                         on:click=move |_| confirm_reset.set(true)>"Сбросить сессию"</button>
                 }>
                     <div class="reset-confirm">
