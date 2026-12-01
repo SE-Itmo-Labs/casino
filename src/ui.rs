@@ -2,7 +2,7 @@ use leptos::{html, prelude::*};
 
 use crate::{
     Club,
-    game::{Card, Game, Pending, Settings, Symbol, WHEEL_PAYOUTS, chips, score},
+    game::{Card, Game, Outcome, Pending, SERIES_ROUNDS, Sector, Symbol, chips, score},
 };
 
 #[component]
@@ -23,7 +23,7 @@ pub fn App() -> impl IntoView {
                             class="nav-item"
                             class:active=move || club.game.get() == game
                             aria-current=move || (club.game.get() == game).then_some("page")
-                            on:click=move |_| club.game.set(game)
+                            on:click=move |_| club.select(game)
                         >
                             <span class="nav-icon" aria-hidden="true">{game.icon()}</span>
                             <span>{game.name()}</span>
@@ -44,7 +44,7 @@ pub fn App() -> impl IntoView {
                     <span class="demo-label"><span></span>"Демо-режим"</span>
                     <div class="wallet">
                         <span class="chip-icon" aria-hidden="true">"✦"</span>
-                        <div><span class="wallet-label">"Баланс"</span><strong>{move || chips(club.session.with(|session| session.balance))}<span>" фишек"</span></strong></div>
+                        <div><span class="wallet-label">"Баланс"</span><strong aria-label="Безлимитный баланс"><span class="infinity" aria-hidden="true">"∞"</span><span>" фишек"</span></strong></div>
                     </div>
                 </div>
             </header>
@@ -82,8 +82,10 @@ pub fn App() -> impl IntoView {
 #[component]
 fn SlotsBoard(club: Club) -> impl IntoView {
     let spinning = move || club.pending_game() == Some(Game::Slots);
+    let round = Memo::new(move |_| club.last_slot_round());
     view! {
         <div class="slots-board">
+            <img class="stage-money" src="assets/money-rain.png" alt="" draggable="false" />
             <div class="machine" class:spinning=spinning>
                 <span class="machine-stud top left"></span><span class="machine-stud top right"></span>
                 <span class="machine-stud bottom left"></span><span class="machine-stud bottom right"></span>
@@ -92,19 +94,23 @@ fn SlotsBoard(club: Club) -> impl IntoView {
                     if spinning() {
                         return "Барабаны вращаются".to_owned();
                     }
-                    let names = club.symbols.get().map(Symbol::name).join(", ");
-                    format!("Символы барабанов: {names}")
+                    let round = round.get();
+                    let symbols = round.symbols.into_iter().zip(round.points)
+                        .map(|(symbol, points)| format!("{}: {points}", symbol.name()))
+                        .collect::<Vec<_>>().join(", ");
+                    format!("Символы и очки: {symbols}")
                 }>
                     {(0..3).map(|index| view! {
                         <div class="reel" style= format!("--reel-index:{index}")>
                             <div class="reel-value" aria-hidden="true">
-                                <span class=move || format!("symbol {}", club.symbols.get()[index].class())>
-                                    {move || club.symbols.get()[index].glyph()}
+                                <span class="symbol" class:seven=move || round.get().symbols[index] == Symbol::Seven>
+                                    {move || round.get().symbols[index].glyph()}
                                 </span>
+                                <span class="reel-score">{move || format!("+{}", round.get().points[index])}</span>
                             </div>
                             <div class="reel-strip" aria-hidden="true">
-                                {Symbol::ALL.into_iter().cycle().skip(index).take(10).map(|symbol| view! {
-                                    <span class=format!("symbol {}", symbol.class())>{symbol.glyph()}</span>
+                                {Symbol::ALL.into_iter().cycle().skip(index).take(Symbol::COUNT * 2).map(|symbol| view! {
+                                    <span class="symbol" class:seven={symbol == Symbol::Seven}>{symbol.glyph()}</span>
                                 }).collect_view()}
                             </div>
                         </div>
@@ -122,11 +128,28 @@ const WHEEL_COLORS: [&str; 8] = [
 
 #[component]
 fn WheelBoard(club: Club) -> impl IntoView {
-    let step = 360.0 / WHEEL_PAYOUTS.len() as f64;
-    let stops = WHEEL_COLORS
-        .iter()
-        .enumerate()
-        .map(|(index, color)| {
+    view! {
+        <div class="wheel-board" role="img" aria-label=move || {
+            if club.pending_game() == Some(Game::Wheel) {
+                "Колесо вращается".into()
+            } else {
+                let index = club.session.with(|session| session.wheel_sector).unwrap_or(0);
+                club.wheel.with(|sectors| format!("Сектор под указателем: {}", sectors[index].label))
+            }
+        }>
+            <div class="wheel-pointer" aria-hidden="true"></div>
+            {move || view! { <WheelFace club sectors=club.wheel.get() /> }}
+        </div>
+    }
+}
+
+#[component]
+fn WheelFace(club: Club, sectors: Vec<Sector>) -> impl IntoView {
+    let count = sectors.len();
+    let step = 360.0 / count as f64;
+    let stops = (0..count)
+        .map(|index| {
+            let color = WHEEL_COLORS[index % WHEEL_COLORS.len()];
             format!(
                 "{color} {}deg {}deg",
                 index as f64 * step,
@@ -135,31 +158,25 @@ fn WheelBoard(club: Club) -> impl IntoView {
         })
         .collect::<Vec<_>>()
         .join(", ");
-
     view! {
-        <div class="wheel-board" role="img" aria-label=move || {
-            if club.pending_game() == Some(Game::Wheel) {
-                "Колесо вращается".into()
-            } else {
-                format!("Сектор под указателем: ×{}", WHEEL_PAYOUTS[club.wheel_sector.get()])
-            }
-        }>
-            <div class="wheel-pointer" aria-hidden="true"></div>
-            <div class="wheel-face"
-                style=move || format!(
-                    "background:conic-gradient(from {}deg, {stops});--wheel-turn:{}deg",
-                    -step / 2.0,
-                    club.wheel_turn.get(),
-                )
-                aria-hidden="true"
-            >
-                {WHEEL_PAYOUTS.into_iter().enumerate().map(|(index, payout)| view! {
+        <div class="wheel-face" class:many-sectors={count > 9}
+            style=move || format!(
+                "background:conic-gradient(from {}deg, {stops});--wheel-turn:{}deg",
+                -step / 2.0,
+                club.wheel_turn.get(),
+            )
+            aria-hidden="true"
+        >
+            {sectors.into_iter().enumerate().map(|(index, sector)| {
+                let show_label = count <= 9 && sector.label.chars().count() <= 9;
+                let marker = if show_label { sector.label.clone() } else { (index + 1).to_string() };
+                view! {
                     <div class="wheel-segment" style=format!("--angle:{}deg", index as f64 * step)>
-                        <span>{format!("×{payout}")}</span>
+                        <span class:wheel-label=show_label title=sector.label>{marker}</span>
                     </div>
-                }).collect_view()}
-                <span class="wheel-hub">"✦"</span>
-            </div>
+                }
+            }).collect_view()}
+            <span class="wheel-hub">"✦"</span>
         </div>
     }
 }
@@ -167,12 +184,10 @@ fn WheelBoard(club: Club) -> impl IntoView {
 #[component]
 fn BlackjackBoard(club: Club) -> impl IntoView {
     let visible_hand = move || {
-        club.session
-            .with(|session| match &session.pending {
-                Some(Pending::Blackjack { hand, .. }) => Some(hand.clone()),
-                _ => None,
-            })
-            .or_else(|| club.hand.get())
+        club.session.with(|session| match &session.pending {
+            Some(Pending::Blackjack { hand, .. }) => Some(hand.clone()),
+            _ => session.blackjack.last_hand.clone(),
+        })
     };
     view! {
         <div class="blackjack-board">
@@ -187,6 +202,14 @@ fn BlackjackBoard(club: Club) -> impl IntoView {
                     <CardHand title="Вы" cards=player hide_second=false />
                 }
             }}
+            <Show when=move || club.motion()
+                && club.session.with(|session| session.blackjack.result() == Some(Outcome::Loss))
+            >
+                <video class="loss-animation" src="assets/blackjack-loss.mp4"
+                    width="640" height="480" autoplay muted prop:muted=true playsinline controls
+                    aria-label="Анимация поражения в матче"
+                ></video>
+            </Show>
         </div>
     }
 }
@@ -229,6 +252,10 @@ fn CardHand(title: &'static str, cards: Vec<Card>, hide_second: bool) -> impl In
 fn PlayControls(club: Club) -> impl IntoView {
     let active_hand =
         move || club.game.get() == Game::Blackjack && club.pending_game() == Some(Game::Blackjack);
+    let complete = move || {
+        club.session
+            .with(|session| session.series_complete(club.game.get()))
+    };
     let status = move || {
         let game = club.game.get();
         if let Some(pending) = club.pending_game() {
@@ -242,18 +269,23 @@ fn PlayControls(club: Club) -> impl IntoView {
             }
             .into();
         }
-        let stake = club.stake();
         club.session.with(|session| {
-            if stake > session.balance {
-                return "Недостаточно фишек для этой ставки.".into();
-            }
-            let Some(play) = session.history.iter().find(|play| play.game == game) else {
-                return "Выберите ставку, чтобы начать.".into();
+            let played = match game {
+                Game::Slots => !session.slots.rounds.is_empty(),
+                Game::Wheel => session.wheel_sector.is_some(),
+                Game::Blackjack => !session.blackjack.rounds.is_empty(),
             };
-            if play.payout > 0 {
-                format!("{} · выплата {} фишек", play.result, chips(play.payout))
-            } else {
-                play.result.clone()
+            let last_play = session
+                .history
+                .iter()
+                .find(|play| play.game == game)
+                .filter(|_| played);
+            match last_play {
+                Some(play) if play.payout > 0 => {
+                    format!("{} · выплата {}", play.result, chips(play.payout))
+                }
+                Some(play) => play.result.clone(),
+                None => String::new(),
             }
         })
     };
@@ -263,31 +295,50 @@ fn PlayControls(club: Club) -> impl IntoView {
                 <h2>{move || club.game.get().name()}</h2>
                 <p>{move || club.game.get().description()}</p>
             </div>
-            <fieldset disabled=move || club.pending_game().is_some()>
-                <legend>"Ставка"</legend>
-                <div class="stakes">
-                    {(0..3).map(|index| view! {
-                        <button type="button" class="stake" class:chosen=move || club.stake_index.get() == index
-                            aria-pressed=move || club.stake_index.get() == index
-                            disabled=move || club.session.with(|session| session.settings.stakes[index] * 2 > session.balance)
-                            on:click=move |_| club.stake_index.set(index)
-                        >
-                            {move || chips(club.session.with(|session| session.settings.stakes[index] * 2))}
-                        </button>
-                    }).collect_view()}
-                </div>
-            </fieldset>
+            <Show when=move || club.game.get() != Game::Wheel>
+                <SeriesTracker club />
+            </Show>
+            <Show when=move || !complete()>
+                <fieldset disabled=move || club.pending_game().is_some()>
+                    <legend>"Ставка"</legend>
+                    <div class="stakes">
+                        {(0..3).map(|index| view! {
+                            <button type="button" class="stake" class:chosen=move || club.stake_index.get() == index
+                                aria-pressed=move || club.stake_index.get() == index
+                                on:click=move |_| club.stake_index.set(index)
+                            >
+                                {move || chips(club.session.with(|session| session.settings.stakes[index] * 2))}
+                            </button>
+                        }).collect_view()}
+                    </div>
+                </fieldset>
+            </Show>
+            <Show when=move || club.game.get() == Game::Slots && !complete()>
+                <JackpotControl club />
+            </Show>
+            <Show when=move || club.game.get() == Game::Blackjack && complete()>
+                <QuestionCard club />
+            </Show>
             <div class="play-actions">
                 <Show when=active_hand fallback=move || view! {
                     <button type="button" class="primary"
-                        disabled=move || club.pending_game().is_some() || club.session.with(|session| session.balance) < club.stake()
-                        on:click=move |_| club.start(club.game.get_untracked())
+                        disabled=move || club.pending_game().is_some()
+                        on:click=move |_| {
+                            let game = club.game.get_untracked();
+                            if club.session.with_untracked(|session| session.series_complete(game)) {
+                                club.new_series(game);
+                            } else {
+                                club.start(game);
+                            }
+                        }
                     >
                         <span aria-hidden="true">"✦"</span>
-                        {move || match club.game.get() {
-                            Game::Slots => "Крутить барабаны",
-                            Game::Wheel => "Крутить колесо",
-                            Game::Blackjack => "Раздать карты",
+                        {move || match (club.game.get(), complete()) {
+                            (Game::Blackjack, true) => "Новый матч",
+                            (Game::Slots, true) => "Новая серия",
+                            (Game::Slots, false) => "Крутить барабаны",
+                            (Game::Blackjack, false) => "Раздать карты",
+                            (Game::Wheel, _) => "Крутить колесо",
                         }}
                     </button>
                 }>
@@ -296,9 +347,153 @@ fn PlayControls(club: Club) -> impl IntoView {
                         <button type="button" class="secondary" on:click=move |_| club.play_card(false)>"Стоп"</button>
                     </div>
                 </Show>
+                <Show when=move || club.game.get() == Game::Slots && !complete()
+                    && club.session.with(|session| !session.slots.rounds.is_empty())
+                >
+                    <button class="end-series" type="button" disabled=move || club.pending_game().is_some()
+                        on:click=move |_| club.end_slots()>"Завершить серию"</button>
+                </Show>
             </div>
             <div class="round-status" role="status">{status}</div>
+            <Show when=move || club.game.get() == Game::Wheel>
+                <WheelEditor club />
+            </Show>
         </div>
+    }
+}
+
+#[component]
+fn SeriesTracker(club: Club) -> impl IntoView {
+    let tracking = move || {
+        let game = club.game.get();
+        club.session.with(|session| match game {
+            Game::Slots => {
+                let total: u32 = session.slots.rounds.iter().map(|round| round.total()).sum();
+                (
+                    session.slots.rounds.len(),
+                    session.slots.complete(),
+                    format!("Очки серии: {total}"),
+                )
+            }
+            Game::Blackjack => {
+                let wins = session
+                    .blackjack
+                    .rounds
+                    .iter()
+                    .filter(|round| **round == Outcome::Win)
+                    .count();
+                let losses = session
+                    .blackjack
+                    .rounds
+                    .iter()
+                    .filter(|round| **round == Outcome::Loss)
+                    .count();
+                let draws = session.blackjack.rounds.len() - wins - losses;
+                (
+                    session.blackjack.rounds.len(),
+                    session.blackjack.result().is_some(),
+                    format!("Побед: {wins} · Ничьих: {draws} · Поражений: {losses}"),
+                )
+            }
+            Game::Wheel => (0, false, String::new()),
+        })
+    };
+    view! {
+        <div class="series-tracker">
+            <img src="assets/trophy.png" alt="" width="44" height="44" draggable="false" />
+            <div>
+                <strong>{move || {
+                    let (rounds, complete, _) = tracking();
+                    if complete {
+                        format!("Сыграно раундов: {rounds} из {SERIES_ROUNDS}")
+                    } else {
+                        format!("Раунд {} из {SERIES_ROUNDS}", rounds + 1)
+                    }
+                }}</strong>
+                <span>{move || tracking().2}</span>
+            </div>
+        </div>
+    }
+}
+
+#[component]
+fn JackpotControl(club: Club) -> impl IntoView {
+    let chance = move || club.session.with(|session| session.settings.jackpot_chance);
+    view! {
+        <label class="jackpot-control">
+            <span>"Шанс джекпота 777"<strong>{move || format!("{}%", chance())}</strong></span>
+            <input id="jackpot-chance" type="range" min="0" max="100" step="1"
+                prop:value=move || chance().to_string()
+                aria-valuetext=move || format!("{}%", chance())
+                disabled=move || club.pending_game() == Some(Game::Slots)
+                on:input=move |event| {
+                    let Ok(value) = event_target_value(&event).parse::<u8>() else { return };
+                    let mut session = club.session.get_untracked();
+                    session.settings.jackpot_chance = value.min(100);
+                    club.store(session);
+                }
+            />
+        </label>
+    }
+}
+
+#[component]
+fn QuestionCard(club: Club) -> impl IntoView {
+    let revealed = RwSignal::new(false);
+    view! {
+        <div class="question-card" role="region" aria-label="Вопрос по итогам матча">
+            {move || club.session.with(|session| {
+                let Some(result) = session.blackjack.result() else { return ().into_any() };
+                let questions = result.questions();
+                let (question, answer) = questions[session.blackjack.question.unwrap_or(0) % questions.len()];
+                view! {
+                    <strong>{format!("{} · {}", result.label(), result.difficulty())}</strong>
+                    <p>{question}</p>
+                    <button type="button" class="end-series"
+                        aria-expanded=move || revealed.get()
+                        on:click=move |_| revealed.update(|revealed| *revealed = !*revealed)
+                    >{move || if revealed.get() { "Скрыть ответ" } else { "Показать ответ" }}</button>
+                    <Show when=move || revealed.get()><p class="question-answer">{answer}</p></Show>
+                }.into_any()
+            })}
+        </div>
+    }
+}
+
+#[component]
+fn WheelEditor(club: Club) -> impl IntoView {
+    let initial = club
+        .session
+        .with_untracked(|session| session.settings.wheel_text.clone());
+    let draft = RwSignal::new(initial);
+    let status = RwSignal::new(None::<Result<bool, String>>);
+    view! {
+        <form class="wheel-editor" on:submit=move |event| {
+            event.prevent_default();
+            status.set(Some(club.save_wheel(draft.get_untracked())));
+        }>
+            <label for="wheel-sectors">"Секторы колеса"</label>
+            <p id="wheel-editor-help">"Один сектор на строку. Для выплаты добавьте множитель, например «Приз | 2»."</p>
+            <textarea id="wheel-sectors" rows="6" maxlength="2400" aria-describedby="wheel-editor-help"
+                prop:value=move || draft.get()
+                disabled=move || club.pending_game() == Some(Game::Wheel)
+                on:input=move |event| {
+                    draft.set(event_target_value(&event));
+                    status.set(None);
+                }
+            ></textarea>
+            <button type="submit" class="secondary"
+                disabled=move || club.pending_game() == Some(Game::Wheel)
+            >"Сохранить секторы"</button>
+            {move || match status.get() {
+                Some(Ok(true)) => view! { <p class="editor-success" role="status">"Секторы сохранены."</p> }.into_any(),
+                Some(Ok(false)) => view! {
+                    <p class="form-error" role="status">"Секторы применены до перезагрузки. Сохранение в браузере недоступно."</p>
+                }.into_any(),
+                Some(Err(error)) => view! { <p class="form-error" role="alert">{error}</p> }.into_any(),
+                None => ().into_any(),
+            }}
+        </form>
     }
 }
 
@@ -334,25 +529,31 @@ fn History(club: Club) -> impl IntoView {
 fn Rules(club: Club) -> impl IntoView {
     view! {
         <section class="info-panel rules">
-            <h2>"Таблица выплат"</h2>
+            <h2>{move || match club.game.get() {
+                Game::Slots => "Значения символов",
+                Game::Wheel => "Список секторов",
+                Game::Blackjack => "Таблица выплат",
+            }}</h2>
             {move || match club.game.get() {
                 Game::Slots => view! {
                     <dl class="payouts">
-                        {[Symbol::Seven, Symbol::Gem, Symbol::Star, Symbol::Club, Symbol::Moon].into_iter().map(|symbol| view! {
+                        {Symbol::ALL.into_iter().map(|symbol| view! {
                             <div>
-                                <dt><span class=format!("payout-symbol {}", symbol.class()) aria-hidden="true">{symbol.glyph()}</span>{format!("3 × {}", symbol.name())}</dt>
-                                <dd>{format!("×{}", symbol.triple_multiplier())}</dd>
+                                <dt><span class="payout-symbol" class:seven={symbol == Symbol::Seven} aria-hidden="true">{symbol.glyph()}</span>{symbol.name()}</dt>
+                                <dd>{move || club.session.with(|session| format!("{} очк.", session.settings.symbol_points[symbol.index()]))}</dd>
                             </div>
                         }).collect_view()}
-                        <div><dt>"Два одинаковых символа"</dt><dd>"×1"</dd></div>
                     </dl>
+                    <p class="rules-note">"Очки всех трёх символов идут в зачёт серии. Три семёрки дают выплату ×25."</p>
                 }.into_any(),
                 Game::Wheel => view! {
-                    <dl class="payouts">
-                        <div><dt>"Пустой сектор · 5 секторов"</dt><dd>"×0"</dd></div>
-                        <div><dt>"Возврат · 1 сектор"</dt><dd>"×1"</dd></div>
-                        <div><dt>"Двойная выплата · 1 сектор"</dt><dd>"×2"</dd></div>
-                        <div><dt>"Главный сектор · 1 сектор"</dt><dd>"×4"</dd></div>
+                    <dl class="payouts sector-list">
+                        {move || club.wheel.get().into_iter().enumerate().map(|(index, sector)| view! {
+                            <div class:active-sector=move || club.session.with(|session| session.wheel_sector == Some(index))>
+                                <dt><span class="sector-number">{index + 1}</span>{" "}<span>{sector.label}</span></dt>
+                                <dd>{sector.multiplier.map(|multiplier| format!("×{multiplier}"))}</dd>
+                            </div>
+                        }).collect_view()}
                     </dl>
                 }.into_any(),
                 Game::Blackjack => view! {
@@ -374,10 +575,12 @@ fn SettingsDialog(club: Club) -> impl IntoView {
     let initial = club
         .session
         .with_untracked(|session| session.settings.clone());
-    let balance = RwSignal::new(initial.starting_balance.to_string());
     let bets = initial.stakes.map(|bet| RwSignal::new(bet.to_string()));
+    let symbol_points = initial
+        .symbol_points
+        .map(|points| RwSignal::new(points.to_string()));
     let motion = RwSignal::new(initial.motion);
-    let invalid = RwSignal::new(false);
+    let error = RwSignal::new(None::<&'static str>);
     let confirm_reset = RwSignal::new(false);
     let dialog = NodeRef::<html::Dialog>::new();
     Effect::new(move |_| {
@@ -390,17 +593,19 @@ fn SettingsDialog(club: Club) -> impl IntoView {
         <dialog node_ref=dialog class="settings-dialog" aria-labelledby="settings-title" on:close=move |_| club.settings_open.set(false)>
             <form on:submit=move |event| {
                 event.prevent_default();
-                let settings = Settings {
-                    starting_balance: balance.get_untracked().parse().unwrap_or_default(),
-                    stakes: bets.map(|value| value.get_untracked().parse().unwrap_or_default()),
-                    motion: motion.get_untracked(),
-                };
-                if !settings.valid() {
-                    invalid.set(true);
+                let mut session = club.session.get_untracked();
+                session.settings.stakes = bets.map(|value| value.get_untracked().parse().unwrap_or_default());
+                if !session.settings.valid_stakes() {
+                    error.set(Some("Укажите три ставки в порядке возрастания."));
                     return;
                 }
-                let mut session = club.session.get_untracked();
-                session.settings = settings;
+                let points = symbol_points.map(|value| value.get_untracked().parse().unwrap_or(u16::MAX));
+                if points.iter().any(|points| *points > 999) {
+                    error.set(Some("Укажите целые значения символов от 0 до 999."));
+                    return;
+                }
+                session.settings.symbol_points = points;
+                session.settings.motion = motion.get_untracked();
                 club.store(session);
                 if let Some(dialog) = dialog.get_untracked() {
                     dialog.close();
@@ -414,14 +619,6 @@ fn SettingsDialog(club: Club) -> impl IntoView {
                         }
                     }>"×"</button>
                 </div>
-                <label class="number-field">
-                    "Стартовый баланс"
-                    <input type="number" min="1" max="1000000" required
-                        prop:value=move || balance.get()
-                        on:input=move |event| balance.set(event_target_value(&event))
-                    />
-                </label>
-                <p class="field-note">"Применяется при сбросе сессии."</p>
                 <fieldset class="settings-stakes">
                     <legend>"Варианты ставки"</legend>
                     <div class="stakes">
@@ -434,22 +631,34 @@ fn SettingsDialog(club: Club) -> impl IntoView {
                         }).collect_view()}
                     </div>
                 </fieldset>
+                <fieldset class="settings-symbols">
+                    <legend>"Очки символов"</legend>
+                    <div class="symbol-settings">
+                        {Symbol::ALL.into_iter().zip(symbol_points).map(|(symbol, value)| view! {
+                            <label>
+                                <span><span class="payout-symbol" class:seven={symbol == Symbol::Seven} aria-hidden="true">{symbol.glyph()}</span>{symbol.name()}</span>
+                                <input type="number" min="0" max="999" required
+                                    prop:value=move || value.get()
+                                    on:input=move |event| value.set(event_target_value(&event))
+                                />
+                            </label>
+                        }).collect_view()}
+                    </div>
+                </fieldset>
                 <label class="motion-option">
                     <input type="checkbox" prop:checked=move || motion.get()
                         on:change=move |event| motion.set(event_target_checked(&event))
                     />
                     "Анимация игр"
                 </label>
-                <Show when=move || invalid.get()>
-                    <p class="form-error" role="alert">"Укажите три ставки в порядке возрастания."</p>
-                </Show>
+                {move || error.get().map(|text| view! { <p class="form-error" role="alert">{text}</p> })}
                 <button class="primary" type="submit">"Сохранить настройки"</button>
                 <Show when=move || confirm_reset.get() fallback=move || view! {
                     <button class="reset-button" type="button" disabled=move || matches!(club.pending_game(), Some(Game::Slots | Game::Wheel))
                         on:click=move |_| confirm_reset.set(true)>"Сбросить сессию"</button>
                 }>
                     <div class="reset-confirm">
-                        <p>"История игр будет очищена, баланс начнётся заново."</p>
+                        <p>"История и текущие серии будут очищены. Настройки игр сохранятся."</p>
                         <button class="reset-button" type="button" on:click=move |_| {
                             club.reset();
                             if let Some(dialog) = dialog.get_untracked() {

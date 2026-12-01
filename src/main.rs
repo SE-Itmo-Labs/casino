@@ -4,7 +4,9 @@ mod ui;
 
 use std::time::Duration;
 
-use game::{Game, Hand, Pending, Session, Symbol, WHEEL_PAYOUTS, score};
+use game::{
+    Game, Hand, Pending, Sector, Session, SlotRound, Symbol, parse_wheel, score, spin_slots,
+};
 use leptos::{leptos_dom::helpers::set_timeout_with_handle, prelude::*};
 
 #[derive(Clone, Copy)]
@@ -12,36 +14,33 @@ struct Club {
     session: RwSignal<Session>,
     game: RwSignal<Game>,
     stake_index: RwSignal<usize>,
-    symbols: RwSignal<[Symbol; 3]>,
+    wheel: Memo<Vec<Sector>>,
     wheel_turn: RwSignal<f64>,
-    wheel_sector: RwSignal<usize>,
-    hand: RwSignal<Option<Hand>>,
     settings_open: RwSignal<bool>,
 }
 
 impl Club {
     fn new() -> Self {
-        let session = storage::load();
-        let initial_game = if matches!(session.pending, Some(Pending::Blackjack { .. })) {
-            Game::Blackjack
-        } else {
-            Game::Slots
-        };
+        let mut data = storage::load();
+        let initial_game = data
+            .selected_game
+            .unwrap_or_else(|| data.pending.as_ref().map(Pending::game).unwrap_or_default());
+        if data.blackjack.result().is_some() && data.blackjack.question.is_none() {
+            data.blackjack.assign_question(random_index);
+            storage::save(&data);
+        }
+        let wheel_turn = data.wheel_sector.map_or(0.0, |sector| {
+            -(sector as f64) * 360.0 / data.settings.wheel().len() as f64
+        });
+        let session = RwSignal::new(data);
         Self {
-            session: RwSignal::new(session),
+            session,
             game: RwSignal::new(initial_game),
             stake_index: RwSignal::new(0),
-            symbols: RwSignal::new([Symbol::Seven, Symbol::Gem, Symbol::Star]),
-            wheel_turn: RwSignal::new(0.0),
-            wheel_sector: RwSignal::new(0),
-            hand: RwSignal::new(None),
+            wheel: Memo::new(move |_| session.with(|session| session.settings.wheel())),
+            wheel_turn: RwSignal::new(wheel_turn),
             settings_open: RwSignal::new(false),
         }
-    }
-
-    fn stake(self) -> u64 {
-        self.session
-            .with(|session| session.settings.stakes[self.stake_index.get()] * 2)
     }
 
     fn pending_game(self) -> Option<Game> {
@@ -49,9 +48,17 @@ impl Club {
             .with(|session| session.pending.as_ref().map(Pending::game))
     }
 
-    fn store(self, session: Session) {
-        storage::save(&session);
+    fn store(self, session: Session) -> bool {
+        let saved = storage::save(&session);
         self.session.set(session);
+        saved
+    }
+
+    fn select(self, game: Game) {
+        let mut session = self.session.get_untracked();
+        session.selected_game = Some(game);
+        self.store(session);
+        self.game.set(game);
     }
 
     fn motion(self) -> bool {
@@ -69,14 +76,25 @@ impl Club {
     fn start(self, game: Game) {
         let mut session = self.session.get_untracked();
         let stake = session.settings.stakes[self.stake_index.get_untracked()] * 2;
+        let sectors = self.wheel.with_untracked(Vec::len);
         let round = match game {
-            Game::Slots => Pending::Slots {
-                stake,
-                symbols: std::array::from_fn(|_| Symbol::ALL[random_index(Symbol::ALL.len())]),
-            },
+            Game::Slots => {
+                let symbols = spin_slots(
+                    session.settings.jackpot_chance,
+                    js_sys::Math::random(),
+                    random_index,
+                );
+                let points =
+                    Some(symbols.map(|symbol| session.settings.symbol_points[symbol.index()]));
+                Pending::Slots {
+                    stake,
+                    symbols,
+                    points,
+                }
+            }
             Game::Wheel => Pending::Wheel {
                 stake,
-                sector: random_index(WHEEL_PAYOUTS.len()),
+                sector: random_index(sectors),
             },
             Game::Blackjack => Pending::Blackjack {
                 stake,
@@ -90,25 +108,22 @@ impl Club {
         let delay = match &session.pending {
             Some(Pending::Wheel { sector, .. }) => {
                 let current = self.wheel_turn.get_untracked();
-                let sector_step = 360.0 / WHEEL_PAYOUTS.len() as f64;
-                let target = -(*sector as f64) * sector_step;
+                let target = -(*sector as f64) * 360.0 / sectors as f64;
                 self.wheel_turn
                     .set(current + 1440.0 + (target - current).rem_euclid(360.0));
                 2200
             }
             Some(Pending::Slots { .. }) => 900,
             Some(Pending::Blackjack { hand, .. }) if hand.has_natural() => {
-                self.hand.set(session.finish());
+                session.finish();
+                session.blackjack.assign_question(random_index);
                 0
             }
-            _ => {
-                self.hand.set(None);
-                0
-            }
+            _ => 0,
         };
         self.store(session);
 
-        if game != Game::Blackjack
+        if delay != 0
             && (!self.motion()
                 || set_timeout_with_handle(
                     move || self.finish_spin(),
@@ -122,13 +137,13 @@ impl Club {
 
     fn finish_spin(self) {
         let mut session = self.session.get_untracked();
-        match session.pending {
-            Some(Pending::Slots { symbols, .. }) => self.symbols.set(symbols),
-            Some(Pending::Wheel { sector, .. }) => self.wheel_sector.set(sector),
-            _ => return,
+        if matches!(
+            session.pending,
+            Some(Pending::Slots { .. } | Pending::Wheel { .. })
+        ) {
+            session.finish();
+            self.store(session);
         }
-        session.finish();
-        self.store(session);
     }
 
     fn play_card(self, hit: bool) {
@@ -140,21 +155,77 @@ impl Club {
             hand.hit();
         }
         if !hit || score(&hand.player) >= 21 {
-            self.hand.set(session.finish());
+            session.finish();
+            session.blackjack.assign_question(random_index);
+        }
+        self.store(session);
+    }
+
+    fn last_slot_round(self) -> SlotRound {
+        self.session.with(|session| {
+            session
+                .slots
+                .rounds
+                .last()
+                .copied()
+                .unwrap_or_else(|| SlotRound {
+                    symbols: Symbol::INITIAL,
+                    points: Symbol::INITIAL
+                        .map(|symbol| session.settings.symbol_points[symbol.index()]),
+                })
+        })
+    }
+
+    fn save_wheel(self, text: String) -> Result<bool, String> {
+        let mut session = self.session.get_untracked();
+        if matches!(session.pending, Some(Pending::Wheel { .. })) {
+            return Err("Дождитесь остановки колеса.".into());
+        }
+        let sectors = parse_wheel(&text)?;
+        if sectors != self.wheel.get_untracked() {
+            session.wheel_sector = None;
+            self.wheel_turn.set(0.0);
+        }
+        session.settings.wheel_text = text;
+        Ok(self.store(session))
+    }
+
+    fn end_slots(self) {
+        let mut session = self.session.get_untracked();
+        if session.pending.is_none() && !session.slots.rounds.is_empty() {
+            session.slots.ended = true;
+            self.store(session);
+        }
+    }
+
+    fn new_series(self, game: Game) {
+        let mut session = self.session.get_untracked();
+        if session.pending.is_some() || !session.series_complete(game) {
+            return;
+        }
+        match game {
+            Game::Slots => session.slots = Default::default(),
+            Game::Blackjack => session.blackjack = Default::default(),
+            Game::Wheel => return,
         }
         self.store(session);
     }
 
     fn reset(self) {
-        let settings = self
-            .session
-            .with_untracked(|session| session.settings.clone());
-        self.store(Session::new(settings));
+        let session = self.session.get_untracked();
+        if matches!(
+            session.pending,
+            Some(Pending::Slots { .. } | Pending::Wheel { .. })
+        ) {
+            return;
+        }
+        self.store(Session {
+            settings: session.settings,
+            selected_game: session.selected_game,
+            ..Session::default()
+        });
         self.stake_index.set(0);
-        self.symbols.set([Symbol::Seven, Symbol::Gem, Symbol::Star]);
         self.wheel_turn.set(0.0);
-        self.wheel_sector.set(0);
-        self.hand.set(None);
     }
 }
 

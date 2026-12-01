@@ -169,6 +169,7 @@ fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
 .wallet-label { display: block; color: #c9c4af; font-size: .76rem; line-height: 1.1; }
 .wallet strong { color: var(--gold-light); font-size: .98rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .wallet strong span { color: #cec6ab; font-size: .75rem; font-weight: 500; }
+.wallet strong .infinity { color: var(--gold-light); font-size: 1.25rem; line-height: .8; font-weight: 750; }
 
 .content {
     width: min(100%, 1380px);
@@ -224,6 +225,17 @@ h1 {
     pointer-events: none;
 }
 .slots-board { display: grid; place-items: center; width: min(100%, 480px); }
+.stage-money {
+    position: absolute;
+    z-index: -1;
+    inset: 12px;
+    width: calc(100% - 24px);
+    height: calc(100% - 24px);
+    object-fit: cover;
+    opacity: .31;
+    mask-image: radial-gradient(ellipse, #000 40%, #0008 79%, transparent);
+    pointer-events: none;
+}
 .machine {
     position: relative;
     display: grid;
@@ -294,16 +306,34 @@ h1 {
 .symbol {
     display: grid;
     place-items: center;
-    color: #884823;
-    font: 700 clamp(2.7rem, 7vw, 5.65rem)/1 Georgia, "Times New Roman", serif;
-    text-shadow: 0 1px #fff3c8, 0 3px 0 #80562b35, 0 5px 9px #42321b35;
+    font: 400 clamp(2.2rem, 5.8vw, 4.5rem)/1 "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif;
 }
-.symbol.seven { color: #9c292b; font-style: italic; transform: translateX(-6%); }
-.symbol.gem { color: #1d6756; }
-.symbol.star { color: #995e17; }
-.symbol.club { color: #285643; }
-.symbol.moon { color: #6a4e7e; }
-.reel-strip { display: none; position: absolute; inset: 0; height: 1000%; }
+.symbol.seven {
+    color: #9c292b;
+    font-family: Georgia, "Times New Roman", serif;
+    font-size: 1.16em;
+    font-weight: 700;
+    font-style: italic;
+    text-shadow: 0 1px #fff3c8, 0 3px 0 #80562b35, 0 5px 9px #42321b35;
+    transform: translateX(-6%);
+}
+.reel-value {
+    padding-bottom: 14px;
+    font-size: clamp(2.2rem, 5.8vw, 4.5rem);
+}
+.reel-score {
+    position: absolute;
+    z-index: 2;
+    right: 7px;
+    bottom: 6px;
+    padding: 2px 6px;
+    border-radius: 12px;
+    background: #e8d4a9;
+    color: #50391c;
+    font: 750 .72rem/1.15 system-ui, sans-serif;
+    font-variant-numeric: tabular-nums;
+}
+.reel-strip { display: none; position: absolute; inset: 0; height: 1000%; font-size: clamp(2.2rem, 5.8vw, 4.5rem); }
 .reel-strip .symbol { height: 10%; }
 .spinning .reel-value { visibility: hidden; }
 .spinning .reel-strip {
@@ -318,7 +348,7 @@ h1 {
 
 .wheel-board {
     position: relative;
-    width: min(100%, 256px);
+    width: min(100%, 320px);
     aspect-ratio: 1;
     padding: 7px;
     border: 2px solid #dcb162;
@@ -359,6 +389,8 @@ h1 {
     font-weight: 750;
 }
 .wheel-segment span { transform: rotate(calc(-1 * (var(--angle) + var(--wheel-turn, 0deg)))); }
+.wheel-segment .wheel-label { font-size: clamp(.72rem, 1.35vw, 1rem); }
+.many-sectors .wheel-segment { padding-top: 6%; font-size: clamp(.72rem, 2vw, .97rem); }
 .wheel-face, .wheel-segment span { transition: transform 2.2s cubic-bezier(.12, .72, .12, 1); }
 .wheel-hub {
     position: absolute;
@@ -374,6 +406,16 @@ h1 {
 }
 
 .blackjack-board { width: min(100%, 490px); display: grid; gap: 9px; }
+.loss-animation {
+    display: block;
+    justify-self: center;
+    width: min(100%, 330px);
+    height: auto;
+    margin-top: 7px;
+    border: 1px solid #ad8d56;
+    border-radius: 9px;
+    background: #101914;
+}
 .hand-heading { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 5px; color: #ecddaf; font-size: .88rem; }
 .hand-heading strong { color: #fae3aa; font-size: 1rem; }
 .cards { display: flex; align-items: center; gap: 7px; min-height: 78px; }
@@ -469,7 +511,70 @@ legend { margin-bottom: 8px; color: #e4e6da; font-size: .88rem; font-weight: 650
 .primary span { font-size: 1.1rem; }
 .hand-actions { display: grid; grid-template-columns: 1.6fr 1fr; gap: 8px; }
 .secondary { padding: 7px 11px; }
-.round-status { min-height: 2.65em; color: #c5cfbf; font-size: .84rem; line-height: 1.4; }
+.round-status { color: #c5cfbf; font-size: .88rem; line-height: 1.4; overflow-wrap: anywhere; }
+.round-status:empty { display: none; }
+.play-controls { gap: 16px; }
+.series-tracker {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    padding: 5px 9px 5px 5px;
+    border: 1px solid #494b32;
+    border-radius: 9px;
+    background: #252a1c;
+}
+.series-tracker img { flex: 0 0 44px; object-fit: contain; }
+.series-tracker strong, .series-tracker span { display: block; overflow-wrap: anywhere; }
+.series-tracker strong { color: var(--gold-light); font-size: .92rem; }
+.series-tracker span { color: #d3cbaf; font-size: .8rem; }
+.jackpot-control { display: grid; gap: 6px; color: #e4e6da; font-size: .86rem; font-weight: 650; }
+.jackpot-control span { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.jackpot-control strong { color: var(--gold-light); font-variant-numeric: tabular-nums; }
+.jackpot-control input { width: 100%; margin: 0; accent-color: #dfbd75; }
+.end-series {
+    min-height: 34px;
+    padding: 3px 0;
+    border: 0;
+    background: transparent;
+    color: #e7cc93;
+    font-size: .87rem;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+}
+.end-series:disabled { opacity: .55; }
+.play-actions > .end-series { margin-top: 4px; }
+.question-card {
+    display: grid;
+    justify-items: start;
+    gap: 8px;
+    padding: 12px;
+    border: 1px solid #645638;
+    border-radius: 9px;
+    background: #292a1c;
+    line-height: 1.4;
+}
+.question-card strong, .question-answer { color: var(--gold-light); }
+.wheel-editor { display: grid; gap: 8px; padding-top: 14px; border-top: 1px solid #3b4a39; }
+.wheel-editor label { font-size: .94rem; font-weight: 700; }
+.wheel-editor p { color: var(--muted); font-size: .82rem; line-height: 1.4; }
+.wheel-editor textarea {
+    width: 100%;
+    min-width: 0;
+    padding: 9px;
+    resize: vertical;
+    border: 1px solid #52624c;
+    border-radius: 8px;
+    background: #101914;
+    color: #eeeee4;
+    font: inherit;
+    font-size: .84rem;
+    line-height: 1.45;
+}
+.wheel-editor textarea:focus-visible { outline: 2px solid var(--gold-light); outline-offset: 3px; }
+.wheel-editor textarea:disabled { opacity: .65; }
+.wheel-editor .editor-success { color: var(--emerald); }
+.wheel-editor .form-error { color: #ffb79b; }
 
 .details-grid {
     display: grid;
@@ -500,10 +605,11 @@ td.positive { color: var(--emerald); font-weight: 700; }
 .payouts div:last-child { border-bottom: 0; }
 .payouts dt { color: #d1d9cc; }
 .payouts dd { color: var(--gold-light); white-space: nowrap; font-weight: 700; }
-.payout-symbol { display: inline-block; width: 22px; color: #ddb679; font: 700 1.06rem/1 Georgia, serif; }
-.payout-symbol.seven { color: #f0a08a; }
-.payout-symbol.gem, .payout-symbol.club { color: #a8d1b3; }
-.payout-symbol.moon { color: #ccbae6; }
+.payout-symbol { display: inline-block; width: 25px; font: 400 1rem/1 "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif; }
+.payout-symbol.seven { color: #f0a08a; font-family: Georgia, serif; font-weight: 700; }
+.sector-list dt { display: flex; min-width: 0; gap: 7px; overflow-wrap: anywhere; }
+.sector-number { min-width: 20px; color: var(--gold-light); font-weight: 700; }
+.sector-list .active-sector dt { color: var(--emerald); font-weight: 700; }
 .rules-note { margin-top: 11px; color: var(--muted); font-size: .84rem; line-height: 1.45; }
 footer { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; padding-top: 19px; color: #a0ad9e; font-size: .77rem; }
 
@@ -522,9 +628,9 @@ footer { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8p
 .settings-heading { display: flex; justify-content: space-between; align-items: center; }
 .settings-heading h2 { font: 500 1.85rem/1.1 Georgia, serif; }
 .icon-button { width: 38px; height: 38px; border: 1px solid #485641; border-radius: 8px; background: #202c20; font-size: 1.5rem; line-height: 1; }
-.number-field { display: grid; gap: 7px; font-size: .9rem; font-weight: 650; }
 .settings-dialog input[type="number"] { width: 100%; padding: 7px 9px; }
-.field-note { margin-top: -10px; color: var(--muted); font-size: .82rem; }
+.symbol-settings { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }
+.symbol-settings label { display: grid; gap: 5px; font-size: .88rem; }
 .motion-option { display: flex; align-items: center; gap: 9px; font-size: .94rem; }
 .motion-option input { width: 18px; height: 18px; margin: 0; accent-color: #dfbd75; }
 .form-error { color: #ffb79b; font-size: .9rem; }
@@ -571,7 +677,8 @@ footer { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8p
     .wallet { min-width: 122px; }
     .content { padding: 24px 16px 18px; }
     .reel { height: clamp(69px, 12vw, 127px); }
-    .symbol { font-size: clamp(2.7rem, 8vw, 5.65rem); }
+    .symbol, .reel-value, .reel-strip { font-size: clamp(2.2rem, 7vw, 4.4rem); }
+    .symbol.seven { font-size: 1.16em; }
 }
 
 @media (max-width: 580px) {
@@ -582,8 +689,9 @@ footer { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8p
     .play-controls { padding: 19px; gap: 13px; }
     .control-heading p, .round-status { min-height: 0; }
     .reel { height: clamp(65px, 18vw, 111px); }
-    .symbol { font-size: clamp(2.75rem, 12vw, 4.65rem); }
-    .wheel-board { width: min(100%, 204px); }
+    .symbol, .reel-value, .reel-strip { font-size: clamp(2.15rem, 11vw, 4.1rem); }
+    .symbol.seven { font-size: 1.16em; }
+    .wheel-board { width: min(100%, 235px); }
     .breadcrumbs { display: none; }
     .topbar { justify-content: space-between; }
     .header-right { justify-content: space-between; width: 100%; }
