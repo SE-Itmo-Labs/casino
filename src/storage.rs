@@ -1,4 +1,4 @@
-use crate::game::{Pending, Session, WHEEL_PAYOUTS};
+use crate::game::{Pending, Session};
 
 const KEY: &str = "velvet-club.session.v1";
 
@@ -10,15 +10,18 @@ pub fn load() -> Session {
     let mut session = local_storage()
         .and_then(|storage| storage.get_item(KEY).ok().flatten())
         .and_then(|serialized| serde_json::from_str::<Session>(&serialized).ok())
-        .filter(|session| {
-            session.settings.valid()
-                && !matches!(session.pending, Some(Pending::Wheel { sector, .. }) if sector >= WHEEL_PAYOUTS.len())
-        })
         .unwrap_or_default();
+    session.settings.normalize();
 
+    session.roulette.result = session.roulette.result.filter(|number| *number <= 36);
+    if !session.roulette.bet.valid() {
+        session.roulette.bet = Default::default();
+    }
+    let sectors = session.settings.wheel().len();
+    session.wheel_sector = session.wheel_sector.filter(|index| *index < sectors);
     if matches!(
         session.pending,
-        Some(Pending::Slots { .. } | Pending::Wheel { .. })
+        Some(Pending::Slots { .. } | Pending::Wheel { .. } | Pending::Roulette { .. })
     ) {
         session.finish();
         save(&session);
@@ -26,10 +29,10 @@ pub fn load() -> Session {
     session
 }
 
-pub fn save(session: &Session) {
-    if let Some(storage) = local_storage()
-        && let Ok(serialized) = serde_json::to_string(session)
-    {
-        let _ = storage.set_item(KEY, &serialized);
-    }
+pub fn save(session: &Session) -> bool {
+    let Some(storage) = local_storage() else {
+        return false;
+    };
+    serde_json::to_string(session)
+        .is_ok_and(|serialized| storage.set_item(KEY, &serialized).is_ok())
 }
