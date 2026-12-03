@@ -2,7 +2,7 @@ use leptos::prelude::*;
 use serde::Serialize;
 
 use crate::{
-    Club, SceneSpin,
+    app::{Club, SceneSpin},
     game::{
         Game, Pending, Symbol,
         roulette::{self, Bet, ORDER, RED},

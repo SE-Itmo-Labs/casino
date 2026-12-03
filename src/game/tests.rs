@@ -2,11 +2,14 @@ use super::*;
 
 #[test]
 fn jackpot_probability_excludes_unintended_sevens() {
-    assert_eq!(spin_slots(100, 0.999_999, |_| panic!()), [Symbol::Seven; 3]);
-    assert_eq!(spin_slots(5, 0.049, |_| panic!()), [Symbol::Seven; 3]);
-    assert_ne!(spin_slots(5, 0.05, |_| 0), [Symbol::Seven; 3]);
+    assert_eq!(
+        spin_slots(100, None, 0.999_999, |_| panic!()),
+        [Symbol::Seven; 3]
+    );
+    assert_eq!(spin_slots(5, None, 0.049, |_| panic!()), [Symbol::Seven; 3]);
+    assert_ne!(spin_slots(5, None, 0.05, |_| 0), [Symbol::Seven; 3]);
     for index in 0..Symbol::COUNT.pow(3) - 1 {
-        assert_ne!(spin_slots(0, 0.0, |_| index), [Symbol::Seven; 3]);
+        assert_ne!(spin_slots(0, None, 0.0, |_| index), [Symbol::Seven; 3]);
     }
 }
 
@@ -145,4 +148,96 @@ fn roulette_settles_the_submitted_bet_exactly_once() {
     assert_eq!(recovered.history.len(), 1);
     assert_eq!(recovered.history[0].game, Game::Roulette);
     assert_eq!(recovered.history[0].payout, 1800);
+}
+
+#[test]
+fn wallet_reserves_exact_stake_and_restores_one_payout_after_reload() {
+    let mut session = Session::default();
+    assert_eq!(session.wallet.funds, 2000);
+    session.wallet.funds = 19;
+    let round = Pending::Wheel {
+        stake: 20,
+        sector: 0,
+    };
+    assert!(!session.begin(round.clone()));
+    assert_eq!(session.wallet.funds, 19);
+    session.wallet.funds = 20;
+    assert!(session.begin(round));
+    assert_eq!(session.wallet.funds, 0);
+
+    let data = serde_json::to_string(&session).unwrap();
+    let mut recovered: Session = serde_json::from_str(&data).unwrap();
+    recovered.finish();
+    recovered.finish();
+    assert_eq!(recovered.wallet.funds, 40);
+    assert_eq!(recovered.history.len(), 1);
+}
+
+#[test]
+fn cheat_codes_and_unlimited_rounds_preserve_the_finite_reserve() {
+    let mut session = Session::default();
+    session.wallet.apply(Cheat::parse(" cash1000 ").unwrap());
+    session.wallet.apply(Cheat::parse("INFINITY").unwrap());
+    assert!(session.wallet.unlimited);
+    assert!(session.begin(Pending::Roulette {
+        stake: 20,
+        bet: Bet::Number(0),
+        number: 0,
+    }));
+    session.finish();
+    assert_eq!(session.wallet.funds, 4000);
+    assert_eq!(session.history[0].payout, 720);
+    let data = serde_json::to_string(&session).unwrap();
+    let mut recovered: Session = serde_json::from_str(&data).unwrap();
+    assert!(recovered.wallet.unlimited);
+    recovered.wallet.apply(Cheat::parse("RESET1000").unwrap());
+    assert!(!recovered.wallet.unlimited);
+    assert_eq!(recovered.wallet.funds, 2000);
+}
+
+#[test]
+fn custom_odds_pick_the_correct_pool_and_keep_jackpots_inside_total_wins() {
+    let red = |number| Bet::Red.multiplier(number) > 0;
+    assert!(red(choose_outcome(
+        &roulette::ORDER,
+        Some(100),
+        || 0.999,
+        |_| 0,
+        red
+    )));
+    assert!(!red(choose_outcome(
+        &roulette::ORDER,
+        Some(0),
+        || 0.0,
+        |_| 0,
+        red
+    )));
+    assert_eq!(
+        choose_outcome(&[0_u8, 1], Some(100), || panic!(), |_| 1, |_| false),
+        1
+    );
+
+    assert_eq!(spin_slots(10, Some(80), 0.099, |_| 0), [Symbol::Seven; 3]);
+    assert_eq!(
+        spin_slots(10, Some(80), 0.799, |_| 0),
+        [Symbol::Strawberry; 3]
+    );
+    let [a, b, c] = spin_slots(10, Some(80), 0.80, |_| 0);
+    assert!(!(a == b && b == c));
+    let mut settings = Settings::default();
+    settings.set_win_chance(Game::Slots, Some(1));
+    assert_eq!(settings.slot_win_chance, Some(settings.jackpot_chance));
+    settings.set_win_chance(Game::Blackjack, Some(100));
+    assert_eq!(settings.win_chance(Game::Blackjack), None);
+}
+
+#[test]
+fn legacy_pending_with_an_unpaid_win_keeps_the_new_balance() {
+    let mut session: Session = serde_json::from_str(
+        r#"{"pending":{"Roulette":{"stake":20,"bet":{"Number":0},"number":0}}}"#,
+    )
+    .unwrap();
+    session.finish();
+    assert_eq!(session.history[0].payout, 720);
+    assert_eq!(session.wallet.funds, 2000);
 }

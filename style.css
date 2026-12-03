@@ -891,3 +891,48 @@ footer { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8p
 @media (max-width: 345px) {
     .game-nav .nav-icon { display: none; }
 }
+
+.wallet strong .wallet-value { color: var(--gold-light); font-size: .98rem; font-weight: 750; }
+.wallet strong .wallet-value.infinity { font-size: 1.25rem; }
+.wallet-infinity {
+    min-width: 33px;
+    min-height: 34px;
+    padding: 2px 6px;
+    border: 1px solid #6f5a37;
+    border-radius: 7px;
+    background: #22231a;
+    color: var(--gold-light);
+    font-size: 1.2rem;
+    line-height: 1;
+}
+.wallet-infinity:hover:not(:disabled), .wallet-infinity[aria-pressed="true"] { background: #4a3b22; border-color: #b99256; }
+.wallet-infinity:disabled { opacity: .48; }
+.odds-controls { display: grid; gap: 8px; }
+.odds-controls:disabled { opacity: .7; }
+.odds-reset { justify-self: start; min-height: 24px; padding: 0; }
+.odds-note { color: var(--muted); font-size: .82rem; line-height: 1.4; }
+.cheat-codes {
+    margin-top: 16px;
+    padding-top: 12px;
+    border-top: 1px solid #49533f;
+}
+.cheat-codes summary { color: var(--gold-light); font-weight: 650; cursor: pointer; }
+.cheat-codes p { margin: 8px 0; color: var(--muted); font-size: .88rem; line-height: 1.5; }
+.cheat-codes p.form-error { color: #ffb79b; }
+.cheat-codes code { color: #f3d9a2; }
+.cheat-codes fieldset { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 7px; }
+.cheat-codes input {
+    min-width: 0;
+    padding: 7px 9px;
+    border: 1px solid #52624c;
+    border-radius: 8px;
+    background: #101914;
+    color: #eeeee4;
+    font: inherit;
+}
+.loss-animation { pointer-events: none; }
+
+@media (max-width: 360px) {
+    .wallet { gap: 6px; padding-inline: 8px; }
+    .wallet .chip-icon { display: none; }
+}
